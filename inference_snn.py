@@ -1,47 +1,44 @@
 import torch
 import torch.nn as nn
 import snntorch as snn
-from snntorch import surrogate, utils, spikegen
+from snntorch import surrogate, utils
 
-NUM_OUTPUTS = 46
+NUM_OUTPUTS = 26       # a-z
 NUM_STEPS   = 25
-BETA        = 0.9
+BETA        = 0.7
 DEVICE      = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # fan-out ของแต่ละ Leaky layer → layer ถัดไป
-# Leaky #0 → Conv2d(32,64,3×3) : 64×3×3 = 576
-# Leaky #1 → Linear(16384→256) : 256
-# Leaky #2 → Linear(256→46)    : 46
-# Leaky #3 (output)             : 0
-FAN_OUTS = [576, 256, 46, 0]
+# Leaky #0 → Conv2d(32,64,3×3)    : 64×3×3 = 576
+# Leaky #1 → LazyLinear(→256)     : 256
+# Leaky #2 → Linear(256→26)       : 26
+# Leaky #3 (output)                : 0
+FAN_OUTS = [576, 256, 26, 0]
 
-THAI_MAP = {
-     0:'ก',  1:'ข',  2:'ฃ',  3:'ค',  4:'ฅ',  5:'ฆ',  6:'ง',
-     7:'จ',  8:'ฉ',  9:'ช', 10:'ซ', 11:'ฌ', 12:'ญ', 13:'ฎ',
-    14:'ฏ', 15:'ฐ', 16:'ฑ', 17:'ฒ', 18:'ณ', 19:'ด', 20:'ต',
-    21:'ถ', 22:'ท', 23:'ธ', 24:'น', 25:'บ', 26:'ป', 27:'ผ',
-    28:'ฝ', 29:'พ', 30:'ฟ', 31:'ภ', 32:'ม', 33:'ย', 34:'ร',
-    35:'ฤ', 36:'ล', 37:'ฦ', 38:'ว', 39:'ศ', 40:'ษ', 41:'ส',
-    42:'ห', 43:'ฬ', 44:'อ', 45:'ฮ',
-}
+ENG_MAP = {i: chr(ord('a') + i) for i in range(NUM_OUTPUTS)}
+
 
 def build_model():
     spike_grad = surrogate.fast_sigmoid(slope=25)
     net = nn.Sequential(
-        # Block 1: 64x64 → 32x32
-        nn.Conv2d(1, 32, 5, padding=2),
+        # Block 1: 28×28 → 14×14
+        nn.Conv2d(1, 32, 3, padding=1),
+        nn.BatchNorm2d(32),
         nn.MaxPool2d(2),
         snn.Leaky(beta=BETA, spike_grad=spike_grad, init_hidden=True),
 
-        # Block 2: 32x32 → 16x16
+        # Block 2: 14×14 → 7×7
         nn.Conv2d(32, 64, 3, padding=1),
+        nn.BatchNorm2d(64),
         nn.MaxPool2d(2),
         snn.Leaky(beta=BETA, spike_grad=spike_grad, init_hidden=True),
 
-        # FC: 64*16*16 → 256 → 46
+        # FC: Flatten → LazyLinear (PyTorch หา input size ให้เอง)
         nn.Flatten(),
-        nn.Linear(64 * 16 * 16, 256),
+        nn.LazyLinear(256),
+        nn.BatchNorm1d(256),
         snn.Leaky(beta=BETA, spike_grad=spike_grad, init_hidden=True),
+        nn.Dropout(0.5),
         nn.Linear(256, NUM_OUTPUTS),
         snn.Leaky(beta=BETA, spike_grad=spike_grad, init_hidden=True, output=True),
     ).to(DEVICE)
@@ -50,15 +47,20 @@ def build_model():
 
 def load_model(pth_path: str):
     net = build_model()
+    # eval ก่อน dummy forward เพราะ BatchNorm1d ต้องการ eval mode เมื่อ batch=1
+    net.eval()
+    dummy = torch.zeros(1, 1, 28, 28).to(DEVICE)
+    utils.reset(net)
+    with torch.no_grad():
+        net(dummy)
     net.load_state_dict(torch.load(pth_path, map_location=DEVICE))
     net.eval()
     return net
 
 
 def predict(net, img_tensor: torch.Tensor) -> tuple[int, str, list[float], float]:
-    """returns (predicted_idx, thai_label, confidence, energy_joules)"""
+    """returns (predicted_idx, eng_label, confidence_per_class, energy_joules)"""
     img_tensor = img_tensor.to(DEVICE)
-    spike_data = spikegen.rate(img_tensor, num_steps=NUM_STEPS)
 
     utils.reset(net)
 
@@ -66,8 +68,8 @@ def predict(net, img_tensor: torch.Tensor) -> tuple[int, str, list[float], float
     total_sops = 0.0
 
     with torch.no_grad():
-        for step in range(NUM_STEPS):
-            x = spike_data[step]
+        for _ in range(NUM_STEPS):
+            x = img_tensor   # direct encoding: ส่ง pixel ตรงๆ ทุก step (ตรงกับ training)
             leaky_idx = 0
             for layer in net:
                 x = layer(x)
@@ -78,10 +80,10 @@ def predict(net, img_tensor: torch.Tensor) -> tuple[int, str, list[float], float
             spk_out = x[0] if isinstance(x, tuple) else x
             spk_rec.append(spk_out)
 
-    spike_counts = torch.stack(spk_rec).sum(dim=0).squeeze(0)  # [46]
+    spike_counts = torch.stack(spk_rec).sum(dim=0).squeeze(0)  # [26]
     predicted    = spike_counts.argmax().item()
     total        = spike_counts.sum()
     confidence   = (spike_counts / total).tolist() if total > 0 else [0.0] * NUM_OUTPUTS
     energy_j     = total_sops * 0.9e-12  # 0.9 pJ per SOP
 
-    return predicted, THAI_MAP[predicted], confidence, energy_j
+    return predicted, ENG_MAP[predicted], confidence, energy_j

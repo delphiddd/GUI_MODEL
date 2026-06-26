@@ -6,8 +6,8 @@ from PyQt5.QtGui import QPainter, QPen, QColor, QImage
 from PyQt5.QtCore import Qt, QPoint, pyqtSignal
 
 pre_transform = transforms.Compose([
-    transforms.Resize((64, 64)),
     transforms.Grayscale(),
+    transforms.Resize((28, 28), interpolation=transforms.InterpolationMode.LANCZOS),
     transforms.ToTensor(),
     transforms.Lambda(lambda x: 1 - x),
 ])
@@ -23,7 +23,7 @@ class Canvas(QWidget):
         self.setFixedSize(width, height)
         self.setCursor(Qt.CrossCursor)
 
-        self.pen_size = 12
+        self.pen_size = 13
         self.pen_color = QColor(0, 0 , 0)
 
         self._image = QImage(width, height, QImage.Format_RGB32)

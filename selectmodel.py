@@ -54,6 +54,11 @@ class _ModelCard(QFrame):
         layout.addWidget(self._pred_lbl)
 
         if active:
+            self._conf_lbl = QLabel("-- %")
+            self._conf_lbl.setAlignment(Qt.AlignCenter)
+            self._conf_lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #27ae60; border: none;")
+            layout.addWidget(self._conf_lbl)
+
             self._time_lbl = QLabel("-- ms")
             self._time_lbl.setAlignment(Qt.AlignCenter)
             self._time_lbl.setStyleSheet("font-size: 11px; color: #777; border: none;")
@@ -69,16 +74,22 @@ class _ModelCard(QFrame):
             soon_lbl.setStyleSheet("font-size: 10px; color: #c0c0c0; border: none;")
             layout.addWidget(soon_lbl)
 
-    def set_result(self, label: str, elapsed_ms: float, energy_j: float):
+    def set_result(self, label: str, elapsed_ms: float, energy_j: float, confidence: float = 0.0):
         if not self._active:
             return
         self._pred_lbl.setText(label)
+        pct = confidence * 100
+        self._conf_lbl.setText(f"{pct:.1f} %")
+        color = "#27ae60" if pct >= 70 else "#e67e22" if pct >= 40 else "#e74c3c"
+        self._conf_lbl.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {color}; border: none;")
         self._time_lbl.setText(f"{elapsed_ms:.1f} ms")
         self._energy_lbl.setText(_fmt_energy(energy_j))
 
     def reset_result(self):
         self._pred_lbl.setText("--")
         if self._active:
+            self._conf_lbl.setText("-- %")
+            self._conf_lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #27ae60; border: none;")
             self._time_lbl.setText("-- ms")
             self._energy_lbl.setText("--")
 
@@ -100,7 +111,7 @@ class ModelsResultPanel(QWidget):
         )
         layout.addWidget(title)
 
-        card_row = QHBoxLayout()
+        card_row = QVBoxLayout()
         card_row.setSpacing(8)
 
         self._snn_card = _ModelCard("SNN", active=True)
@@ -114,11 +125,11 @@ class ModelsResultPanel(QWidget):
         layout.addLayout(card_row)
         layout.addStretch()
 
-    def update_snn(self, label: str, elapsed_ms: float, energy_j: float):
-        self._snn_card.set_result(label, elapsed_ms, energy_j)
+    def update_snn(self, label: str, elapsed_ms: float, energy_j: float, confidence: float = 0.0):
+        self._snn_card.set_result(label, elapsed_ms, energy_j, confidence)
 
-    def update_dnn(self, label: str, elapsed_ms: float, energy_j: float):
-        self._dnn_card.set_result(label, elapsed_ms, energy_j)
+    def update_dnn(self, label: str, elapsed_ms: float, energy_j: float, confidence: float = 0.0):
+        self._dnn_card.set_result(label, elapsed_ms, energy_j, confidence)
 
     def clear(self):
         self._snn_card.reset_result()
